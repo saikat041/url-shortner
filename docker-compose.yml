@@ -1,0 +1,131 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: url_shortener_db
+    environment:
+      POSTGRES_DB: url_shortener
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d
+    networks:
+      - url_shortener_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d url_shortener"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Redis (for future caching implementation)
+  redis:
+    image: redis:7-alpine
+    container_name: url_shortener_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - url_shortener_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    command: redis-server --appendonly yes
+
+  # URL Shortener Application
+  app:
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+    container_name: url_shortener_app
+    environment:
+      # Database Configuration
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/url_shortener?sslmode=disable
+      
+      # Server Configuration
+      HOST: 0.0.0.0
+      PORT: 8080
+      BASE_URL: http://localhost:8080
+      
+      # Application Configuration
+      ENV: development
+      LOG_LEVEL: debug
+      DEBUG: "true"
+      
+      # Snowflake Configuration
+      MACHINE_ID: 1
+      
+      # Database Pool Configuration
+      DB_MAX_CONNECTIONS: 25
+      DB_MIN_CONNECTIONS: 5
+      
+      # Redis Configuration (for future use)
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - url_shortener_network
+    volumes:
+      # Mount source code for development (hot reload)
+      - ./apps/backend:/app/src
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    restart: unless-stopped
+
+  # Migration service (runs once to set up database)
+  migrate:
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+    container_name: url_shortener_migrate
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/url_shortener?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - url_shortener_network
+    command: ["./migrate", "migrate"]
+    restart: "no"
+
+  # Development tools container (optional)
+  dev-tools:
+    image: golang:1.25.5-alpine
+    container_name: url_shortener_dev_tools
+    working_dir: /app
+    volumes:
+      - .:/app
+    networks:
+      - url_shortener_network
+    command: ["tail", "-f", "/dev/null"]
+    profiles:
+      - dev-tools
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  url_shortener_network:
+    driver: bridge

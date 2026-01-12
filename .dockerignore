@@ -1,0 +1,60 @@
+# Git
+.git
+.gitignore
+
+# Documentation
+README.md
+docs/
+*.md
+
+# Development files
+.env
+.env.local
+.env.development
+.env.test
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Build artifacts
+bin/
+dist/
+build/
+coverage.out
+coverage.html
+
+# Test files
+*_test.go
+testdata/
+
+# Development tools
+.air.toml
+build-errors.log
+
+# Docker files (except the one being used)
+docker-compose*.yml
+Dockerfile*
+!Dockerfile
+
+# Scripts (not needed in container)
+scripts/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.log
+
+# Node modules (if any)
+node_modules/
+
+# Go specific
+vendor/

@@ -1,0 +1,89 @@
+# Development Dockerfile with hot reload support
+FROM golang:1.25.5-alpine AS development
+
+# Install development tools
+RUN apk add --no-cache git ca-certificates tzdata curl
+
+# Install air for hot reloading
+RUN go install github.com/air-verse/air@latest
+
+# Set working directory
+WORKDIR /app
+
+# Copy go mod files
+COPY go.mod go.sum ./
+
+# Download dependencies
+RUN go mod download
+
+# Copy source code
+COPY . .
+
+# Create air configuration
+RUN echo '[build]' > .air.toml && \
+    echo '  cmd = "go build -o ./bin/server ./cmd/server"' >> .air.toml && \
+    echo '  bin = "./bin/server"' >> .air.toml && \
+    echo '  full_bin = "./bin/server"' >> .air.toml && \
+    echo '  include_ext = ["go", "tpl", "tmpl", "html"]' >> .air.toml && \
+    echo '  exclude_dir = ["bin", "vendor", "testdata"]' >> .air.toml && \
+    echo '  include_dir = []' >> .air.toml && \
+    echo '  exclude_file = []' >> .air.toml && \
+    echo '  log = "build-errors.log"' >> .air.toml && \
+    echo '  delay = 1000' >> .air.toml && \
+    echo '  stop_on_error = true' >> .air.toml && \
+    echo '  send_interrupt = false' >> .air.toml && \
+    echo '  kill_delay = 500' >> .air.toml && \
+    echo '' >> .air.toml && \
+    echo '[log]' >> .air.toml && \
+    echo '  time = true' >> .air.toml && \
+    echo '' >> .air.toml && \
+    echo '[color]' >> .air.toml && \
+    echo '  main = "magenta"' >> .air.toml && \
+    echo '  watcher = "cyan"' >> .air.toml && \
+    echo '  build = "yellow"' >> .air.toml && \
+    echo '  runner = "green"' >> .air.toml
+
+# Expose port
+EXPOSE 8080
+
+# Default command for development
+CMD ["air", "-c", ".air.toml"]
+
+# Production stage (same as main Dockerfile)
+FROM golang:1.25.5-alpine AS builder
+
+RUN apk add --no-cache git ca-certificates tzdata
+
+WORKDIR /app
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o bin/server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o bin/migrate ./cmd/migrate
+
+FROM alpine:latest AS production
+
+RUN apk --no-cache add ca-certificates tzdata
+
+RUN addgroup -g 1001 -S appgroup && \
+    adduser -u 1001 -S appuser -G appgroup
+
+WORKDIR /app
+
+COPY --from=builder /app/bin/server .
+COPY --from=builder /app/bin/migrate .
+COPY --from=builder /app/migrations ./migrations
+
+RUN chown -R appuser:appgroup /app
+
+USER appuser
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
+
+CMD ["./server"]
